@@ -27,6 +27,56 @@ header p { font-size: 13px; }
 text-align: center;
 font-size: 11px;
 padding: 15px;
+line-height: 1.8;
+}
+.search-area {
+max-width: 700px;
+margin: 10px auto;
+padding: 15px 20px;
+}
+.search-label {
+font-size: 14px;
+margin-bottom: 10px;
+text-align: center;
+}
+#search {
+width: 100%;
+padding: 16px;
+font-size: 16px;
+border: 1px solid #d8c5b8;
+border-radius: 30px;
+background: white;
+color: #554943;
+outline: none;
+}
+#search:focus {
+border-color: #a17e6d;
+}
+#categories {
+display: flex;
+flex-wrap: wrap;
+justify-content: center;
+gap: 8px;
+margin-top: 15px;
+}
+.category-btn {
+border: 1px solid #d8c5b8;
+background: white;
+color: #554943;
+border-radius: 20px;
+padding: 9px 16px;
+cursor: pointer;
+}
+.category-btn.active {
+background: #a17e6d;
+color: white;
+border-color: #a17e6d;
+}
+#count {
+text-align: center;
+font-size: 12px;
+color: #a17e6d;
+margin-top: 15px;
 }
 #products {
 display: grid;
@@ -52,11 +102,24 @@ border-radius: 10px;
 display: block;
 text-align: center;
 }
+.number {
+display: inline-block;
+background: #f1e6de;
+color: #886b5b;
+font-size: 12px;
+letter-spacing: 1px;
+border-radius: 20px;
+padding: 6px 12px;
+margin-bottom: 12px;
+}
 .category {
 font-size: 12px;
 color: #a17e6d;
+margin-top: 12px;
 }
-.product h2 { font-size: 18px; }
+.product h2 {
+font-size: 18px;
+}
 .product p {
 font-size: 14px;
 line-height: 1.8;
@@ -72,10 +135,39 @@ color: white;
 }
 .amazon { background: #b78b50; }
 .rakuten { background: #b76e79; }
+.empty {
+grid-column: 1 / -1;
+text-align: center;
+padding: 40px 10px;
+font-size: 14px;
+}
 footer {
 text-align: center;
 padding: 30px;
 font-size: 12px;
+}
+@media (max-width: 600px) {
+#products {
+grid-template-columns: repeat(2, minmax(0, 1fr));
+gap: 10px;
+padding: 12px;
+}
+.product {
+padding: 12px;
+}
+.product img {
+height: 150px;
+}
+.product h2 {
+font-size: 14px;
+}
+.product p {
+font-size: 12px;
+}
+.btn {
+font-size: 12px;
+padding: 10px 4px;
+}
 }
 </style>
 </head>
@@ -88,8 +180,23 @@ font-size: 12px;
 
 <div class="notice">
 当サイトはアフィリエイト広告を利用しています。
+<br>
 Amazonのアソシエイトとして、mama itemsは適格販売により収入を得ています。
 </div>
+
+<section class="search-area">
+<div class="search-label">
+気になるアイテムを探す
+</div>
+<input
+id="search"
+type="search"
+placeholder="商品番号・商品名で検索"
+aria-label="商品番号・商品名で検索"
+>
+<div id="categories"></div>
+<div id="count" aria-live="polite"></div>
+</section>
 
 <main id="products">商品を読み込み中...</main>
 
@@ -98,6 +205,9 @@ Amazonのアソシエイトとして、mama itemsは適格販売により収入�
 <script>
 const API_URL = "https://script.google.com/macros/s/AKfycbzz981nUl_Q6R40Ys4NeEmvu-rdVRjfYMWBXVqwoau_DMyFhlg-qG5V0tO-oPJyZByF/exec";
 
+let allProducts = [];
+let selectedCategory = "";
+
 function safeUrl(value) {
 try {
 const url = new URL(value);
@@ -105,6 +215,17 @@ return url.protocol === "https:" ? url.href : "";
 } catch {
 return "";
 }
+}
+
+function normalize(value) {
+return String(value ?? "")
+.normalize("NFKC")
+.toLowerCase()
+.trim();
+}
+
+function formatId(id) {
+return normalize(id).padStart(3, "0");
 }
 
 function addText(parent, tag, value, className) {
@@ -159,24 +280,94 @@ link.appendChild(img);
 card.appendChild(link);
 }
 
-async function loadProducts() {
-const area = document.getElementById("products");
-
-try {
-const response = await fetch(API_URL);
-if (!response.ok) throw new Error("通信エラー");
-
-const products = await response.json();
+function createCategories() {
+const area = document.getElementById("categories");
 area.replaceChildren();
 
+const categories = [
+...new Set(
+allProducts.map(p => String(p.category || "").trim()).filter(Boolean)
+)
+];
+
+["", ...categories].forEach(category => {
+const button = document.createElement("button");
+button.type = "button";
+button.textContent = category || "すべて";
+button.className = "category-btn";
+
+if (category === selectedCategory) {
+button.classList.add("active");
+}
+
+button.setAttribute(
+"aria-pressed",
+String(category === selectedCategory)
+);
+
+button.addEventListener("click", () => {
+selectedCategory = category;
+createCategories();
+renderProducts();
+});
+
+area.appendChild(button);
+});
+}
+
+function renderProducts() {
+const area = document.getElementById("products");
+const query = normalize(
+document.getElementById("search").value
+);
+
+const numberQuery = query.replace(
+/^(?:no\.?|商品番号)\s*#?\s*/i, ""
+);
+
+const products = allProducts.filter(p => {
+const id = normalize(p.id);
+const name = normalize(p.name);
+const category = String(p.category || "").trim();
+
+const numberMatch =
+/^\d+$/.test(numberQuery) &&
+/^\d+$/.test(id) &&
+Number(numberQuery) === Number(id);
+
+const matchesSearch =
+!query ||
+numberMatch ||
+name.includes(query) ||
+normalize(category).includes(query);
+
+const matchesCategory =
+!selectedCategory ||
+category === selectedCategory;
+
+return matchesSearch && matchesCategory;
+});
+
+area.replaceChildren();
+
+document.getElementById("count").textContent =
+products.length + "件の商品";
+
 if (!products.length) {
-area.textContent = "商品は準備中です。";
+addText(
+area,
+"div",
+"該当する商品が見つかりませんでした。",
+"empty"
+);
 return;
 }
 
 products.forEach(p => {
 const card = document.createElement("article");
 card.className = "product";
+
+addText(card, "div", "No." + formatId(p.id), "number");
 
 addImage(card, p);
 
@@ -186,6 +377,7 @@ addText(card, "p", p.description);
 
 function addLink(url, label, style) {
 if (!safeUrl(url)) return;
+
 const link = addText(card, "a", label, "btn " + style);
 link.href = safeUrl(url);
 link.target = "_blank";
@@ -197,11 +389,36 @@ addLink(p.rakuten, "楽天市場で見る", "rakuten");
 
 area.appendChild(card);
 });
+}
+
+async function loadProducts() {
+const area = document.getElementById("products");
+
+try {
+const response = await fetch(API_URL);
+
+if (!response.ok) {
+throw new Error("通信エラー");
+}
+
+const data = await response.json();
+
+if (!Array.isArray(data)) {
+throw new Error("データエラー");
+}
+
+allProducts = data;
+
+createCategories();
+renderProducts();
 
 } catch (error) {
 area.textContent = "商品情報を取得できませんでした。";
 }
 }
+
+document.getElementById("search")
+.addEventListener("input", renderProducts);
 
 loadProducts();
 </script>
